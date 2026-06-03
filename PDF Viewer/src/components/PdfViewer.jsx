@@ -15,6 +15,7 @@ const PdfViewer = forwardRef(function PdfViewer({ onReady }, ref) {
   const hostRef = useRef(null)
   const instanceRef = useRef(null)
   const onReadyRef = useRef(onReady)
+  const mountIdRef = useRef(0)
 
   onReadyRef.current = onReady
 
@@ -36,6 +37,8 @@ const PdfViewer = forwardRef(function PdfViewer({ onReady }, ref) {
     const host = hostRef.current
     if (!host) return
 
+    const mountId = ++mountIdRef.current
+
     // Fresh element each mount so Apryse never reuses a registered DOM node
     // (required for React 18 StrictMode double-invoked effects).
     const container = document.createElement('div')
@@ -49,12 +52,20 @@ const PdfViewer = forwardRef(function PdfViewer({ onReady }, ref) {
         error: 'Missing VITE_APRYSE_LICENSE_KEY in .env (see .env.example).',
       })
       return () => {
-        host.replaceChildren()
+        if (mountIdRef.current === mountId) {
+          host.replaceChildren()
+        }
       }
     }
 
     let cancelled = false
     let pendingInstance = null
+
+    const markReady = (payload) => {
+      if (!cancelled && mountIdRef.current === mountId) {
+        onReadyRef.current?.(payload)
+      }
+    }
 
     createWebViewer(
       {
@@ -66,21 +77,40 @@ const PdfViewer = forwardRef(function PdfViewer({ onReady }, ref) {
       container,
     )
       .then(async (instance) => {
-        if (cancelled) {
+        if (cancelled || mountIdRef.current !== mountId) {
           await disposeWebViewer(instance)
           return
         }
         pendingInstance = instance
         instanceRef.current = instance
-        applySecurityLockdown(instance)
-        onReadyRef.current?.({ error: null })
+
+        const { UI } = instance
+        const applyReady = () => {
+          if (cancelled || mountIdRef.current !== mountId) return
+          try {
+            applySecurityLockdown(instance)
+          } catch (err) {
+            const message =
+              err instanceof Error ? err.message : 'Failed to apply viewer security.'
+            console.error('WebViewer security lockdown failed:', err)
+            markReady({ error: message })
+            return
+          }
+          markReady({ error: null })
+        }
+
+        if (UI?.isViewerLoaded?.()) {
+          applyReady()
+        } else {
+          UI.addEventListener(UI.Events.VIEWER_LOADED, applyReady, { once: true })
+        }
       })
       .catch((err) => {
-        if (cancelled) return
+        if (cancelled || mountIdRef.current !== mountId) return
         const message =
           err instanceof Error ? err.message : 'Failed to initialize PDF viewer.'
         console.error('WebViewer initialization failed:', err)
-        onReadyRef.current?.({ error: message })
+        markReady({ error: message })
       })
 
     return () => {
@@ -88,10 +118,15 @@ const PdfViewer = forwardRef(function PdfViewer({ onReady }, ref) {
       const instance = instanceRef.current ?? pendingInstance
       instanceRef.current = null
       pendingInstance = null
-      onReadyRef.current?.({ error: null, ready: false })
 
       disposeWebViewer(instance).finally(() => {
+        // Check when async cleanup finishes — StrictMode's first unmount must not
+        // clear the DOM after a newer mount has already started (mountIdRef bumped).
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional stale-mount guard
+        if (mountIdRef.current !== mountId) return
+
         host.replaceChildren()
+        onReadyRef.current?.({ error: null, ready: false })
       })
     }
   }, [])

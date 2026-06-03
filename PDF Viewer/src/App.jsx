@@ -8,19 +8,23 @@ function App() {
   const [error, setError] = useState(null)
   const [fileName, setFileName] = useState(null)
   const [viewerReady, setViewerReady] = useState(false)
+  const [viewerLoading, setViewerLoading] = useState(true)
 
   const handleViewerReady = useCallback(({ error: initError, ready = true }) => {
     if (initError) {
       setError(initError)
       setViewerReady(false)
+      setViewerLoading(false)
       return
     }
     if (!ready) {
       setViewerReady(false)
+      setViewerLoading(true)
       return
     }
     setError(null)
     setViewerReady(true)
+    setViewerLoading(false)
   }, [])
 
   const handleOpenClick = () => {
@@ -61,6 +65,9 @@ function App() {
           <button type="button" onClick={handleOpenClick} disabled={!viewerReady}>
             Open PDF
           </button>
+          {viewerLoading && !error && (
+            <span className="viewer-status">Loading viewer…</span>
+          )}
           <input
             ref={fileInputRef}
             type="file"

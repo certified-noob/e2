@@ -52,6 +52,11 @@
   color: #64748b;
 }
 
+.viewer-status {
+  font-size: 0.875rem;
+  color: #64748b;
+}
+
 .app-error {
   margin: 0;
   width: 100%;
