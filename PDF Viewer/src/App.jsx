@@ -1,14 +1,70 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import PdfViewer from './components/PdfViewer'
+import { LocalAnnotationStore } from './lib/LocalAnnotationStore'
+import {
+  SAMPLE_A_KEY,
+  SAMPLE_OPTIONS,
+  seedSampleA,
+} from './lib/seedSampleA'
+import { StaticPdfSource } from './lib/StaticPdfSource'
 import './App.css'
+
+const DEMO_USER = { id: 'AM', displayName: 'Ahmed M' }
+const STORAGE_PREFIX = 'annots:'
 
 function App() {
   const viewerRef = useRef(null)
   const fileInputRef = useRef(null)
+  const annotationStore = useMemo(() => new LocalAnnotationStore(), [])
+  const pdfSource = useMemo(() => new StaticPdfSource(), [])
+  const readOnly = useMemo(
+    () => new URLSearchParams(window.location.search).get('readOnly') === '1',
+    [],
+  )
+  const demoUser = useMemo(
+    () => (readOnly ? { ...DEMO_USER, readOnly: true } : DEMO_USER),
+    [readOnly],
+  )
+
   const [error, setError] = useState(null)
   const [fileName, setFileName] = useState(null)
   const [viewerReady, setViewerReady] = useState(false)
   const [viewerLoading, setViewerLoading] = useState(true)
+  const [selectedSample, setSelectedSample] = useState(SAMPLE_A_KEY)
+
+  useEffect(() => {
+    void seedSampleA(annotationStore)
+  }, [annotationStore])
+
+  useEffect(() => {
+    if (!import.meta.env.DEV || !viewerReady) return undefined
+
+    window.__pdfViewerTest = {
+      getStoreRecord(key) {
+        const raw = localStorage.getItem(`${STORAGE_PREFIX}${key}`)
+        return raw ? JSON.parse(raw) : null
+      },
+      clearStore(key) {
+        localStorage.removeItem(`${STORAGE_PREFIX}${key}`)
+      },
+      getAnnotationCount() {
+        return viewerRef.current?.getAnnotationCount?.() ?? 0
+      },
+      async addTestHighlight() {
+        return viewerRef.current?.addTestHighlight?.() ?? false
+      },
+      async openPdf(key) {
+        await viewerRef.current?.openPdf?.(key)
+      },
+      isReadOnly() {
+        return readOnly
+      },
+    }
+
+    return () => {
+      delete window.__pdfViewerTest
+    }
+  }, [viewerReady, readOnly])
 
   const handleViewerReady = useCallback(({ error: initError, ready = true }) => {
     if (initError) {
@@ -26,6 +82,41 @@ function App() {
     setViewerReady(true)
     setViewerLoading(false)
   }, [])
+
+  const openSample = useCallback(async (key) => {
+    if (!viewerRef.current?.isReady()) return
+
+    try {
+      await viewerRef.current.openPdf(key)
+      setFileName(key)
+      setError(null)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to open sample PDF.')
+    }
+  }, [])
+
+  useEffect(() => {
+    if (viewerReady) {
+      void openSample(selectedSample)
+    }
+  }, [viewerReady, selectedSample, openSample])
+
+  const handleSampleChange = (event) => {
+    setSelectedSample(event.target.value)
+  }
+
+  const handleResetAnnotations = async () => {
+    try {
+      await annotationStore.clear(selectedSample)
+      if (viewerRef.current?.isReady()) {
+        await viewerRef.current.openPdf(selectedSample)
+      }
+      setFileName(selectedSample)
+      setError(null)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to reset annotations.')
+    }
+  }
 
   const handleOpenClick = () => {
     fileInputRef.current?.click()
@@ -62,6 +153,28 @@ function App() {
       <header className="app-header">
         <h1 className="app-title">PDF Viewer</h1>
         <div className="app-actions">
+          <label className="sample-picker">
+            <span className="sample-picker-label">Sample</span>
+            <select
+              value={selectedSample}
+              onChange={handleSampleChange}
+              disabled={!viewerReady}
+            >
+              {SAMPLE_OPTIONS.map(({ key, label }) => (
+                <option key={key} value={key}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            className="button-secondary"
+            onClick={handleResetAnnotations}
+            disabled={!viewerReady}
+          >
+            Reset annotations
+          </button>
           <button type="button" onClick={handleOpenClick} disabled={!viewerReady}>
             Open PDF
           </button>
@@ -80,7 +193,13 @@ function App() {
         {error && <p className="app-error">{error}</p>}
       </header>
       <main className="app-main">
-        <PdfViewer ref={viewerRef} onReady={handleViewerReady} />
+        <PdfViewer
+          ref={viewerRef}
+          onReady={handleViewerReady}
+          source={pdfSource}
+          store={annotationStore}
+          user={demoUser}
+        />
       </main>
     </div>
   )

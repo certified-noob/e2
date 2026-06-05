@@ -1,19 +1,12 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react'
-import {
-  applySecurityLockdown,
-  EXPORT_DISABLED_ELEMENTS,
-} from '../lib/webviewerSecurity'
-import { createWebViewer } from '../lib/webviewerInit'
+import { createAnnotatablePdfViewer } from '../lib/annotatablePdfViewer'
 
-async function disposeWebViewer(instance) {
-  if (instance?.UI?.dispose) {
-    await instance.UI.dispose()
-  }
-}
-
-const PdfViewer = forwardRef(function PdfViewer({ onReady }, ref) {
+const PdfViewer = forwardRef(function PdfViewer(
+  { onReady, source, store, user, licenseKey, assetPath },
+  ref,
+) {
   const hostRef = useRef(null)
-  const instanceRef = useRef(null)
+  const viewerRef = useRef(null)
   const onReadyRef = useRef(onReady)
   const mountIdRef = useRef(0)
 
@@ -21,15 +14,29 @@ const PdfViewer = forwardRef(function PdfViewer({ onReady }, ref) {
 
   useImperativeHandle(ref, () => ({
     async loadDocument(file) {
-      if (!instanceRef.current) {
+      if (!viewerRef.current) {
         throw new Error('Viewer is not ready yet')
       }
-      await instanceRef.current.UI.loadDocument(file, {
-        filename: file.name,
-      })
+      const bytes = await file.arrayBuffer()
+      await viewerRef.current.loadBytes(bytes, file.name)
+    },
+    async openPdf(key) {
+      if (!viewerRef.current) {
+        throw new Error('Viewer is not ready yet')
+      }
+      await viewerRef.current.openPdf(key)
+    },
+    async saveNow() {
+      await viewerRef.current?.saveNow?.()
+    },
+    getAnnotationCount() {
+      return viewerRef.current?.getAnnotationCount?.() ?? 0
+    },
+    async addTestHighlight() {
+      return viewerRef.current?.addTestHighlight?.() ?? false
     },
     isReady() {
-      return Boolean(instanceRef.current)
+      return Boolean(viewerRef.current)
     },
   }))
 
@@ -45,11 +52,13 @@ const PdfViewer = forwardRef(function PdfViewer({ onReady }, ref) {
     container.className = 'webviewer'
     host.replaceChildren(container)
 
-    const licenseKey = import.meta.env.VITE_APRYSE_LICENSE_KEY
+    const resolvedLicenseKey = licenseKey ?? import.meta.env.VITE_APRYSE_LICENSE_KEY
+    const resolvedAssetPath = assetPath ?? '/lib/webviewer'
 
-    if (!licenseKey) {
+    if (!resolvedLicenseKey) {
       onReadyRef.current?.({
-        error: 'Missing VITE_APRYSE_LICENSE_KEY in .env (see .env.example).',
+        error:
+          'Missing license key. Pass `licenseKey` prop or set VITE_APRYSE_LICENSE_KEY in .env (see .env.example).',
       })
       return () => {
         if (mountIdRef.current === mountId) {
@@ -59,7 +68,6 @@ const PdfViewer = forwardRef(function PdfViewer({ onReady }, ref) {
     }
 
     let cancelled = false
-    let pendingInstance = null
 
     const markReady = (payload) => {
       if (!cancelled && mountIdRef.current === mountId) {
@@ -67,59 +75,36 @@ const PdfViewer = forwardRef(function PdfViewer({ onReady }, ref) {
       }
     }
 
-    createWebViewer(
-      {
-        path: '/lib/webviewer',
-        licenseKey,
-        fullAPI: true,
-        disabledElements: EXPORT_DISABLED_ELEMENTS,
-      },
+    createAnnotatablePdfViewer({
       container,
-    )
-      .then(async (instance) => {
+      source,
+      store,
+      user,
+      licenseKey: resolvedLicenseKey,
+      assetPath: resolvedAssetPath,
+    })
+      .then(async (viewer) => {
         if (cancelled || mountIdRef.current !== mountId) {
-          await disposeWebViewer(instance)
+          await viewer.destroy()
           return
         }
-        pendingInstance = instance
-        instanceRef.current = instance
-
-        const { UI } = instance
-        const applyReady = () => {
-          if (cancelled || mountIdRef.current !== mountId) return
-          try {
-            applySecurityLockdown(instance)
-          } catch (err) {
-            const message =
-              err instanceof Error ? err.message : 'Failed to apply viewer security.'
-            console.error('WebViewer security lockdown failed:', err)
-            markReady({ error: message })
-            return
-          }
-          markReady({ error: null })
-        }
-
-        if (UI?.isViewerLoaded?.()) {
-          applyReady()
-        } else {
-          UI.addEventListener(UI.Events.VIEWER_LOADED, applyReady, { once: true })
-        }
+        viewerRef.current = viewer
+        markReady({ error: null })
       })
       .catch((err) => {
         if (cancelled || mountIdRef.current !== mountId) return
         const message =
-          err instanceof Error ? err.message : 'Failed to initialize PDF viewer.'
-        console.error('WebViewer initialization failed:', err)
+          err instanceof Error ? err.message : 'Failed to initialize annotatable PDF viewer.'
+        console.error('Annotatable viewer initialization failed:', err)
         markReady({ error: message })
       })
 
     return () => {
       cancelled = true
-      const instance = instanceRef.current ?? pendingInstance
-      instanceRef.current = null
-      pendingInstance = null
+      const viewer = viewerRef.current
+      viewerRef.current = null
 
-      disposeWebViewer(instance).finally(() => {
+      viewer?.destroy?.().finally(() => {
         // Check when async cleanup finishes — StrictMode's first unmount must not
         // clear the DOM after a newer mount has already started (mountIdRef bumped).
         // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional stale-mount guard

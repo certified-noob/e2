@@ -47,6 +47,40 @@
   cursor: not-allowed;
 }
 
+.app-actions button.button-secondary {
+  color: #1e293b;
+  background: #e2e8f0;
+}
+
+.app-actions button.button-secondary:hover:not(:disabled) {
+  background: #cbd5e1;
+}
+
+.sample-picker {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.sample-picker-label {
+  font-size: 0.875rem;
+  color: #64748b;
+}
+
+.sample-picker select {
+  padding: 0.45rem 0.75rem;
+  font-size: 0.875rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #fff;
+  cursor: pointer;
+}
+
+.sample-picker select:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .file-name {
   font-size: 0.875rem;
   color: #64748b;
