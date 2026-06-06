@@ -151,7 +151,7 @@ function App() {
   return (
     <div className="app">
       <header className="app-header">
-        <h1 className="app-title">PDF Viewer</h1>
+        <h1 className="app-title">PDF Editor & Viewer</h1>
         <div className="app-actions">
           <label className="sample-picker">
             <span className="sample-picker-label">Sample</span>
